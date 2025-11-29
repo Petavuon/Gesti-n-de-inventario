@@ -1,0 +1,2441 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <locale.h>
+#include <ctype.h>
+#include <errno.h>
+
+#ifdef _WIN32
+    #include <windows.h>
+    #include <conio.h>
+    #include <direct.h>
+    #define MKDIR(path) _mkdir(path)
+#else
+    #include <termios.h>
+    #include <unistd.h>
+    #include <sys/stat.h>
+    #define MKDIR(path) mkdir(path, 0755)
+#endif
+
+// ================================
+// CONSTANTES DEL SISTEMA
+// ================================
+#define MAX_PRODUCTOS          10000
+#define MAX_CLIENTES           1000
+#define MAX_PROVEEDORES        500
+#define MAX_VENTAS             10000
+#define MAX_DEVOLUCIONES       1000
+#define MAX_NOMBRE             50
+#define MAX_USUARIOS           10
+#define MAX_ERRORES            1000
+#define MAX_SESIONES           1000
+#define INVENTARIO_BAJO        5
+#define MAX_LONGITUD_TELEFONO  15
+#define MAX_LONGITUD_EMAIL     50
+#define MAX_LONGITUD_METODO    20
+#define MAX_LONGITUD_MOTIVO    100
+
+// ================================
+// ESTRUCTURAS DE DATOS
+// ================================
+typedef struct {
+    int id;
+    char nombre[MAX_NOMBRE];
+    double precio;
+    int cantidad;
+    int activo;
+} Producto;
+
+typedef struct {
+    int id;
+    char nombre[MAX_NOMBRE];
+    char telefono[MAX_LONGITUD_TELEFONO];
+    char email[MAX_LONGITUD_EMAIL];
+    int activo;
+} Cliente;
+
+typedef struct {
+    int id;
+    char nombre[MAX_NOMBRE];
+    char telefono[MAX_LONGITUD_TELEFONO];
+    int activo;
+} Proveedor;
+
+typedef struct {
+    int id;
+    int id_producto;
+    int cantidad;
+    double precio_unitario;
+    double total;
+    time_t fecha_hora;
+    char metodo_pago[MAX_LONGITUD_METODO];
+    int id_cliente;
+    int activo;
+} Venta;
+
+typedef struct {
+    int id;
+    int id_venta;
+    int id_producto;
+    int cantidad;
+    double monto_devolucion;
+    char motivo[MAX_LONGITUD_MOTIVO];
+    time_t fecha_hora;
+    int activo;
+} Devolucion;
+
+typedef struct {
+    char usuario[20];
+    char contrasena[20];
+    char email[MAX_LONGITUD_EMAIL];
+    char pregunta_seguridad[100];
+    char respuesta_seguridad[50];
+    int activo;
+} Usuario;
+
+typedef struct {
+    int id;
+    char modulo[50];
+    char descripcion[200];
+    time_t fecha_hora;
+    int nivel;
+} ErrorSistema;
+
+typedef struct {
+    int id;
+    char usuario[20];
+    time_t inicio_sesion;
+    time_t fin_sesion;
+    int duracion_minutos;
+} SesionUsuario;
+
+typedef struct {
+    int hora_apertura;
+    int minuto_apertura;
+    int hora_cierre;
+    int minuto_cierre;
+    int dias_trabajo[7];
+} ConfiguracionHorario;
+
+// ================================
+// VARIABLES GLOBALES
+// ================================
+Producto productos[MAX_PRODUCTOS];
+Cliente clientes[MAX_CLIENTES];
+Proveedor proveedores[MAX_PROVEEDORES];
+Venta ventas[MAX_VENTAS];
+Devolucion devoluciones[MAX_DEVOLUCIONES];
+Usuario usuarios[MAX_USUARIOS];
+ErrorSistema errores[MAX_ERRORES];
+SesionUsuario sesiones[MAX_SESIONES];
+ConfiguracionHorario config_horario;
+
+int total_productos = 0;
+int total_clientes = 0;
+int total_proveedores = 0;
+int total_ventas = 0;
+int total_devoluciones = 0;
+int total_usuarios = 0;
+int total_errores = 0;
+int total_sesiones = 0;
+int ultimo_id_global = 0;
+
+Usuario usuario_actual;
+SesionUsuario sesion_actual;
+int sesion_activa = 0;
+
+// ================================
+// PROTOTIPOS DE FUNCIONES
+// ================================
+
+// Funciones principales del sistema
+void inicializar_sistema(void);
+void cargar_datos(void);
+void guardar_datos(void);
+int autenticar_usuario(void);
+void menu_principal(void);
+
+// Funciones auxiliares
+void limpiar_pantalla(void);
+void leer_cadena(char *cadena, int max_longitud);
+void limpiar_buffer(void);
+void pausar(void);
+time_t obtener_fecha_hora_actual(void);
+void leer_contrasena(char *contrasena, int max_longitud);
+int generar_id_unico(void);
+int leer_entero_positivo(const char* mensaje);
+double leer_decimal_positivo(const char* mensaje);
+int es_telefono_valido(const char* telefono);
+void actualizar_ultimo_id(void);
+
+// Gestión de productos
+void productos_menu(void);
+void productos_registrar(void);
+void productos_listar(void);
+void productos_actualizar(void);
+void productos_eliminar(void);
+
+// Gestión de clientes
+void clientes_menu(void);
+void clientes_registrar(void);
+void clientes_listar(void);
+void clientes_actualizar(void);
+void clientes_eliminar(void);
+
+// Gestión de proveedores
+void proveedores_menu(void);
+void proveedores_registrar(void);
+void proveedores_listar(void);
+void proveedores_actualizar(void);
+void proveedores_eliminar(void);
+
+// Ventas y devoluciones
+void realizar_venta(void);
+void realizar_venta_form(void);
+void generar_ticket_venta(int id_venta);
+void devoluciones_menu(void);
+void registrar_devolucion(void);
+void listar_devoluciones(void);
+
+// Reportes e inventario
+void reportes_menu(void);
+void reporte_diario(void);
+void reporte_mensual(void);
+void reporte_anual(void);
+void buscar_producto_por_nombre(void);
+void verificar_inventario_bajo(void);
+
+// Configuración y seguridad
+void configurar_horario_apertura(void);
+int verificar_horario_activo(void);
+void recuperar_contrasena_menu(void);
+void recuperar_contrasena_pregunta(void);
+void recuperar_contrasena_email(void);
+void configuracion_sistema_menu(void);
+
+// Sistema y errores
+void registrar_error(const char *modulo, const char *descripcion, int nivel);
+void mostrar_historial_errores(void);
+void limpiar_historial_errores(void);
+void iniciar_registro_sesion(void);
+void finalizar_registro_sesion(void);
+void mostrar_estadisticas_sesiones(void);
+void realizar_copia_seguridad(void);
+void restaurar_copia_seguridad(void);
+int verificar_disponibilidad_sistema(void);
+int conectar_red_local(void);
+void compartir_datos_red(void);
+
+// ================================
+// FUNCIONES AUXILIARES
+// ================================
+
+void limpiar_pantalla(void) {
+#ifdef _WIN32
+    system("cls");
+#else
+    system("clear");
+#endif
+}
+
+void leer_cadena(char *cadena, int max_longitud) {
+    if (fgets(cadena, max_longitud, stdin) != NULL) {
+        cadena[strcspn(cadena, "\n")] = 0;
+    } else {
+        cadena[0] = '\0';
+    }
+}
+
+void limpiar_buffer(void) {
+    int caracter;
+    while ((caracter = getchar()) != '\n' && caracter != EOF);
+}
+
+void pausar(void) {
+    printf("\nPresione Enter para continuar...");
+    int caracter = getchar();
+    if (caracter != '\n') {
+        limpiar_buffer();
+    }
+}
+
+time_t obtener_fecha_hora_actual(void) {
+    return time(NULL);
+}
+
+void leer_contrasena(char *contrasena, int max_longitud) {
+    int indice = 0;
+    char caracter;
+    
+    while (indice < max_longitud - 1) {
+#ifdef _WIN32
+        caracter = _getch();
+#else
+        struct termios config_antigua, config_nueva;
+        tcgetattr(STDIN_FILENO, &config_antigua);
+        config_nueva = config_antigua;
+        config_nueva.c_lflag &= ~(ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &config_nueva);
+        
+        caracter = getchar();
+        
+        tcsetattr(STDIN_FILENO, TCSANOW, &config_antigua);
+#endif
+
+        if (caracter == '\n' || caracter == '\r') {
+            break;
+        } else if (caracter == 8 || caracter == 127) {
+            if (indice > 0) {
+                indice--;
+                printf("\b \b");
+            }
+        } else {
+            contrasena[indice++] = caracter;
+            printf("*");
+        }
+    }
+    
+    contrasena[indice] = '\0';
+    printf("\n");
+}
+
+int generar_id_unico(void) {
+    return ++ultimo_id_global;
+}
+
+void actualizar_ultimo_id(void) {
+    int max_id = 0;
+
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].id > max_id) {
+            max_id = productos[i].id;
+        }
+    }
+
+    for (int i = 0; i < total_clientes; i++) {
+        if (clientes[i].id > max_id) {
+            max_id = clientes[i].id;
+        }
+    }
+
+    for (int i = 0; i < total_proveedores; i++) {
+        if (proveedores[i].id > max_id) {
+            max_id = proveedores[i].id;
+        }
+    }
+
+    for (int i = 0; i < total_ventas; i++) {
+        if (ventas[i].id > max_id) {
+            max_id = ventas[i].id;
+        }
+    }
+
+    for (int i = 0; i < total_devoluciones; i++) {
+        if (devoluciones[i].id > max_id) {
+            max_id = devoluciones[i].id;
+        }
+    }
+
+    ultimo_id_global = max_id;
+}
+
+int leer_entero_positivo(const char* mensaje) {
+    int valor;
+    while (1) {
+        printf("%s", mensaje);
+        if (scanf("%d", &valor) == 1 && valor >= 0) {
+            limpiar_buffer();
+            return valor;
+        }
+        limpiar_buffer();
+        printf("Error: Ingrese un numero valido mayor o igual a 0.\n");
+    }
+}
+
+double leer_decimal_positivo(const char* mensaje) {
+    double valor;
+    while (1) {
+        printf("%s", mensaje);
+        if (scanf("%lf", &valor) == 1 && valor >= 0) {
+            limpiar_buffer();
+            return valor;
+        }
+        limpiar_buffer();
+        printf("Error: Ingrese un numero decimal valido mayor o igual a 0.\n");
+    }
+}
+
+int es_telefono_valido(const char* telefono) {
+    for (int i = 0; telefono[i] != '\0'; i++) {
+        if (!isdigit(telefono[i]) && 
+            telefono[i] != '-' && 
+            telefono[i] != ' ' && 
+            telefono[i] != '+') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// ================================
+// FUNCIONES DE GESTIÓN DE TICKETS
+// ================================
+
+void generar_ticket_venta(int id_venta) {
+    limpiar_pantalla();
+    printf("===== GENERANDO TICKET DE VENTA =====\n");
+    
+    Venta *venta = NULL;
+    Producto *producto = NULL;
+    Cliente *cliente = NULL;
+    
+    // Buscar la venta por ID
+    for (int i = 0; i < total_ventas; i++) {
+        if (ventas[i].id == id_venta && ventas[i].activo) {
+            venta = &ventas[i];
+            break;
+        }
+    }
+    
+    if (venta == NULL) {
+        printf("Error: Venta no encontrada.\n");
+        pausar();
+        return;
+    }
+    
+    // Buscar el producto asociado a la venta
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].id == venta->id_producto) {
+            producto = &productos[i];
+            break;
+        }
+    }
+    
+    // Buscar el cliente si existe
+    if (venta->id_cliente > 0) {
+        for (int i = 0; i < total_clientes; i++) {
+            if (clientes[i].id == venta->id_cliente) {
+                cliente = &clientes[i];
+                break;
+            }
+        }
+    }
+    
+    // Crear nombre del archivo del ticket
+    char nombre_archivo[100];
+    sprintf(nombre_archivo, "ticket_venta_%d.txt", id_venta);
+    
+    FILE *archivo = fopen(nombre_archivo, "w");
+    if (archivo == NULL) {
+        printf("Error: No se pudo crear el archivo del ticket.\n");
+        pausar();
+        return;
+    }
+    
+    // Escribir el contenido del ticket
+    fprintf(archivo, "========================================\n");
+    fprintf(archivo, "          PAPELERIA ALEXIA\n");
+    fprintf(archivo, "========================================\n");
+    fprintf(archivo, "Ticket #: %d\n", venta->id);
+    
+    char fecha_str[50];
+    strftime(fecha_str, sizeof(fecha_str), "%Y-%m-%d %H:%M:%S", 
+             localtime(&venta->fecha_hora));
+    fprintf(archivo, "Fecha: %s\n", fecha_str);
+    fprintf(archivo, "----------------------------------------\n");
+    
+    if (producto != NULL) {
+        fprintf(archivo, "Producto: %s\n", producto->nombre);
+        fprintf(archivo, "Cantidad: %d\n", venta->cantidad);
+        fprintf(archivo, "Precio Unitario: $%.2f\n", venta->precio_unitario);
+    }
+    
+    fprintf(archivo, "Total: $%.2f\n", venta->total);
+    fprintf(archivo, "Metodo de Pago: %s\n", venta->metodo_pago);
+    
+    if (cliente != NULL) {
+        fprintf(archivo, "Cliente: %s\n", cliente->nombre);
+    }
+    
+    fprintf(archivo, "========================================\n");
+    fprintf(archivo, "Gracias por su compra!\n");
+    fprintf(archivo, "========================================\n");
+    
+    fclose(archivo);
+    
+    printf("Ticket generado exitosamente: %s\n", nombre_archivo);
+    printf("Puede imprimir este archivo desde su impresora.\n");
+    
+    registrar_error("TICKET", "Ticket de venta generado", 1);
+    pausar();
+}
+
+// ================================
+// FUNCIONES DE GESTIÓN DE DEVOLUCIONES
+// ================================
+
+void devoluciones_menu(void) {
+    int opcion;
+    
+    do {
+        limpiar_pantalla();
+        printf("\n========== GESTION DE DEVOLUCIONES ==========\n");
+        printf("1. Registrar Devolucion\n");
+        printf("2. Listar Devoluciones\n");
+        printf("0. Volver al Menu Principal\n");
+        printf("--------------------------------------------\n");
+        printf("Seleccione una opcion: ");
+        
+        if (scanf("%d", &opcion) != 1) {
+            limpiar_buffer();
+            printf("Opcion invalida.\n");
+            pausar();
+            continue;
+        }
+        limpiar_buffer();
+        
+        switch (opcion) {
+            case 1:
+                registrar_devolucion();
+                break;
+            case 2:
+                listar_devoluciones();
+                break;
+            case 0:
+                break;
+            default:
+                printf("Opcion no valida.\n");
+                pausar();
+        }
+    } while (opcion != 0);
+}
+
+void registrar_devolucion(void) {
+    limpiar_pantalla();
+    printf("===== REGISTRAR DEVOLUCION =====\n");
+    
+    if (total_ventas == 0) {
+        printf("No hay ventas registradas.\n");
+        pausar();
+        return;
+    }
+    
+    if (total_devoluciones >= MAX_DEVOLUCIONES) {
+        printf("Limite de devoluciones alcanzado.\n");
+        pausar();
+        return;
+    }
+    
+    int id_venta;
+    printf("ID de la venta a devolver: ");
+    if (scanf("%d", &id_venta) != 1) {
+        limpiar_buffer();
+        printf("Error: ID invalido.\n");
+        pausar();
+        return;
+    }
+    limpiar_buffer();
+    
+    Venta *venta = NULL;
+    int indice_venta = -1;
+    
+    for (int i = 0; i < total_ventas; i++) {
+        if (ventas[i].id == id_venta && ventas[i].activo) {
+            venta = &ventas[i];
+            indice_venta = i;
+            break;
+        }
+    }
+    
+    if (venta == NULL) {
+        printf("Error: Venta no encontrada.\n");
+        pausar();
+        return;
+    }
+    
+    Producto *producto = NULL;
+    int indice_producto = -1;
+    
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].id == venta->id_producto && productos[i].activo) {
+            producto = &productos[i];
+            indice_producto = i;
+            break;
+        }
+    }
+    
+    if (producto == NULL) {
+        printf("Error: Producto no encontrado.\n");
+        pausar();
+        return;
+    }
+    
+    printf("Producto: %s\n", producto->nombre);
+    printf("Cantidad vendida: %d\n", venta->cantidad);
+    
+    int cantidad_devolver;
+    printf("Cantidad a devolver: ");
+    if (scanf("%d", &cantidad_devolver) != 1) {
+        limpiar_buffer();
+        printf("Error: Cantidad invalida.\n");
+        pausar();
+        return;
+    }
+    limpiar_buffer();
+    
+    if (cantidad_devolver <= 0 || cantidad_devolver > venta->cantidad) {
+        printf("Error: Cantidad invalida.\n");
+        pausar();
+        return;
+    }
+    
+    char motivo[MAX_LONGITUD_MOTIVO];
+    printf("Motivo de la devolucion: ");
+    leer_cadena(motivo, sizeof(motivo));
+    
+    Devolucion devolucion;
+    devolucion.id = generar_id_unico();
+    devolucion.id_venta = id_venta;
+    devolucion.id_producto = venta->id_producto;
+    devolucion.cantidad = cantidad_devolver;
+    devolucion.monto_devolucion = (venta->precio_unitario * cantidad_devolver);
+    
+    strncpy(devolucion.motivo, motivo, sizeof(devolucion.motivo) - 1);
+    devolucion.motivo[sizeof(devolucion.motivo) - 1] = '\0';
+    
+    devolucion.fecha_hora = time(NULL);
+    devolucion.activo = 1;
+    
+    devoluciones[total_devoluciones++] = devolucion;
+    producto->cantidad += cantidad_devolver;
+    
+    printf("Devolucion registrada exitosamente.\n");
+    printf("Monto devuelto: $%.2f\n", devolucion.monto_devolucion);
+    
+    registrar_error("DEVOLUCIONES", "Devolucion registrada", 1);
+    pausar();
+}
+
+void listar_devoluciones(void) {
+    limpiar_pantalla();
+    printf("===== LISTA DE DEVOLUCIONES =====\n");
+    
+    if (total_devoluciones == 0) {
+        printf("No hay devoluciones registradas.\n");
+        pausar();
+        return;
+    }
+    
+    printf("+------+----------+----------+------------+---------------------+\n");
+    printf("|  ID  | ID Venta | Cantidad |   Monto    |      Fecha Hora     |\n");
+    printf("+------+----------+----------+------------+---------------------+\n");
+    
+    for (int i = 0; i < total_devoluciones; i++) {
+        if (devoluciones[i].activo) {
+            char fecha_str[20];
+            strftime(fecha_str, sizeof(fecha_str), "%Y-%m-%d %H:%M", 
+                    localtime(&devoluciones[i].fecha_hora));
+            
+            printf("| %4d | %8d | %8d | $%8.2f | %s |\n",
+                   devoluciones[i].id,
+                   devoluciones[i].id_venta,
+                   devoluciones[i].cantidad,
+                   devoluciones[i].monto_devolucion,
+                   fecha_str);
+        }
+    }
+    printf("+------+----------+----------+------------+---------------------+\n");
+    
+    pausar();
+}
+
+// ================================
+// FUNCIONES DE CONFIGURACIÓN
+// ================================
+
+void configurar_horario_apertura(void) {
+    limpiar_pantalla();
+    printf("===== CONFIGURAR HORARIO DE APERTURA =====\n");
+    
+    printf("Hora de apertura (formato 24h):\n");
+    config_horario.hora_apertura = leer_entero_positivo("Hora (0-23): ");
+    config_horario.minuto_apertura = leer_entero_positivo("Minuto (0-59): ");
+    
+    printf("Hora de cierre (formato 24h):\n");
+    config_horario.hora_cierre = leer_entero_positivo("Hora (0-23): ");
+    config_horario.minuto_cierre = leer_entero_positivo("Minuto (0-59): ");
+    
+    printf("\nSeleccione los dias de trabajo (1 para si, 0 para no):\n");
+    char *dias_semana[] = {"Domingo", "Lunes", "Martes", "Miercoles", 
+                          "Jueves", "Viernes", "Sabado"};
+    
+    for (int i = 0; i < 7; i++) {
+        printf("%s: ", dias_semana[i]);
+        scanf("%d", &config_horario.dias_trabajo[i]);
+    }
+    limpiar_buffer();
+    
+    printf("Horario configurado exitosamente.\n");
+    
+    printf("\nHorario configurado:\n");
+    printf("Apertura: %02d:%02d\n", config_horario.hora_apertura, 
+           config_horario.minuto_apertura);
+    printf("Cierre: %02d:%02d\n", config_horario.hora_cierre, 
+           config_horario.minuto_cierre);
+    printf("Dias de trabajo: ");
+    
+    for (int i = 0; i < 7; i++) {
+        if (config_horario.dias_trabajo[i]) {
+            printf("%s ", dias_semana[i]);
+        }
+    }
+    printf("\n");
+    
+    registrar_error("CONFIGURACION", "Horario de apertura actualizado", 1);
+    pausar();
+}
+
+int verificar_horario_activo(void) {
+    time_t ahora = time(NULL);
+    struct tm *tiempo_actual = localtime(&ahora);
+    
+    int dia_semana = tiempo_actual->tm_wday;
+    if (config_horario.dias_trabajo[dia_semana] == 0) {
+        return 0;
+    }
+    
+    int hora_actual = tiempo_actual->tm_hour;
+    int minuto_actual = tiempo_actual->tm_min;
+    
+    int minutos_actual = hora_actual * 60 + minuto_actual;
+    int minutos_apertura = config_horario.hora_apertura * 60 + config_horario.minuto_apertura;
+    int minutos_cierre = config_horario.hora_cierre * 60 + config_horario.minuto_cierre;
+    
+    return (minutos_actual >= minutos_apertura && minutos_actual <= minutos_cierre);
+}
+
+// ================================
+// FUNCIONES DE RECUPERACIÓN DE CONTRASEÑA
+// ================================
+
+void recuperar_contrasena_menu(void) {
+    limpiar_pantalla();
+    printf("===== RECUPERACION DE CONTRASENA =====\n");
+    printf("1. Recuperar por pregunta de seguridad\n");
+    printf("2. Recuperar por correo electronico\n");
+    printf("0. Volver\n");
+    printf("--------------------------------------\n");
+    printf("Seleccione una opcion: ");
+    
+    int opcion;
+    if (scanf("%d", &opcion) != 1) {
+        limpiar_buffer();
+        printf("Opcion invalida.\n");
+        pausar();
+        return;
+    }
+    limpiar_buffer();
+    
+    switch (opcion) {
+        case 1:
+            recuperar_contrasena_pregunta();
+            break;
+        case 2:
+            recuperar_contrasena_email();
+            break;
+        case 0:
+            break;
+        default:
+            printf("Opcion no valida.\n");
+            pausar();
+    }
+}
+
+void recuperar_contrasena_pregunta(void) {
+    limpiar_pantalla();
+    printf("===== RECUPERACION POR PREGUNTA DE SEGURIDAD =====\n");
+    
+    char usuario[20];
+    printf("Usuario: ");
+    leer_cadena(usuario, sizeof(usuario));
+    
+    Usuario *usuario_encontrado = NULL;
+    for (int i = 0; i < total_usuarios; i++) {
+        if (strcmp(usuarios[i].usuario, usuario) == 0 && usuarios[i].activo) {
+            usuario_encontrado = &usuarios[i];
+            break;
+        }
+    }
+    
+    if (usuario_encontrado == NULL) {
+        printf("Error: Usuario no encontrado.\n");
+        pausar();
+        return;
+    }
+    
+    printf("Pregunta de seguridad: %s\n", usuario_encontrado->pregunta_seguridad);
+    
+    char respuesta[50];
+    printf("Respuesta: ");
+    leer_cadena(respuesta, sizeof(respuesta));
+    
+    if (strcmp(usuario_encontrado->respuesta_seguridad, respuesta) == 0) {
+        printf("Contrasena recuperada: %s\n", usuario_encontrado->contrasena);
+        registrar_error("SEGURIDAD", "Contrasena recuperada por pregunta", 1);
+    } else {
+        printf("Respuesta incorrecta.\n");
+        registrar_error("SEGURIDAD", "Intento fallido de recuperacion", 2);
+    }
+    
+    pausar();
+}
+
+void recuperar_contrasena_email(void) {
+    limpiar_pantalla();
+    printf("===== RECUPERACION POR CORREO ELECTRONICO =====\n");
+    
+    char usuario[20];
+    printf("Usuario: ");
+    leer_cadena(usuario, sizeof(usuario));
+    
+    Usuario *usuario_encontrado = NULL;
+    for (int i = 0; i < total_usuarios; i++) {
+        if (strcmp(usuarios[i].usuario, usuario) == 0 && usuarios[i].activo) {
+            usuario_encontrado = &usuarios[i];
+            break;
+        }
+    }
+    
+    if (usuario_encontrado == NULL) {
+        printf("Error: Usuario no encontrado.\n");
+        pausar();
+        return;
+    }
+    
+    if (strlen(usuario_encontrado->email) == 0) {
+        printf("Error: No hay correo electronico registrado para este usuario.\n");
+        pausar();
+        return;
+    }
+    
+    printf("Se ha enviado un enlace de recuperacion a: %s\n", usuario_encontrado->email);
+    printf("(Simulacion: En un sistema real se enviaria un correo)\n");
+    
+    registrar_error("SEGURIDAD", "Solicitud de recuperacion por email", 1);
+    pausar();
+}
+
+// ================================
+// FUNCIONES DE REGISTRO DE ERRORES
+// ================================
+
+void registrar_error(const char *modulo, const char *descripcion, int nivel) {
+    if (total_errores >= MAX_ERRORES) {
+        for (int i = 1; i < MAX_ERRORES; i++) {
+            errores[i-1] = errores[i];
+        }
+        total_errores--;
+    }
+    
+    ErrorSistema error;
+    error.id = generar_id_unico();
+    
+    strncpy(error.modulo, modulo, sizeof(error.modulo) - 1);
+    error.modulo[sizeof(error.modulo) - 1] = '\0';
+    
+    strncpy(error.descripcion, descripcion, sizeof(error.descripcion) - 1);
+    error.descripcion[sizeof(error.descripcion) - 1] = '\0';
+    
+    error.fecha_hora = time(NULL);
+    error.nivel = nivel;
+    
+    errores[total_errores++] = error;
+}
+
+void mostrar_historial_errores(void) {
+    limpiar_pantalla();
+    printf("===== HISTORIAL DE ERRORES DEL SISTEMA =====\n");
+    
+    if (total_errores == 0) {
+        printf("No hay errores registrados.\n");
+        pausar();
+        return;
+    }
+    
+    printf("+------+---------------------+------------+-------------------------------+\n");
+    printf("|  ID  |      Fecha Hora     |   Nivel    |          Descripcion          |\n");
+    printf("+------+---------------------+------------+-------------------------------+\n");
+    
+    for (int i = 0; i < total_errores; i++) {
+        char fecha_str[20];
+        strftime(fecha_str, sizeof(fecha_str), "%Y-%m-%d %H:%M", 
+                localtime(&errores[i].fecha_hora));
+        
+        char *nivel_texto;
+        switch (errores[i].nivel) {
+            case 1: nivel_texto = "INFO     "; break;
+            case 2: nivel_texto = "ADVERTENC"; break;
+            case 3: nivel_texto = "ERROR    "; break;
+            default: nivel_texto = "DESCONOCIDO"; break;
+        }
+        
+        printf("| %4d | %s | %s | %-29s |\n",
+               errores[i].id,
+               fecha_str,
+               nivel_texto,
+               errores[i].descripcion);
+    }
+    printf("+------+---------------------+------------+-------------------------------+\n");
+    
+    pausar();
+}
+
+void limpiar_historial_errores(void) {
+    total_errores = 0;
+    printf("Historial de errores limpiado.\n");
+    pausar();
+}
+
+// ================================
+// FUNCIONES DE GESTIÓN DE SESIONES
+// ================================
+
+void iniciar_registro_sesion(void) {
+    if (total_sesiones >= MAX_SESIONES) {
+        for (int i = 1; i < MAX_SESIONES; i++) {
+            sesiones[i-1] = sesiones[i];
+        }
+        total_sesiones--;
+    }
+    
+    sesion_actual.id = generar_id_unico();
+    
+    strncpy(sesion_actual.usuario, usuario_actual.usuario, 
+            sizeof(sesion_actual.usuario) - 1);
+    sesion_actual.usuario[sizeof(sesion_actual.usuario) - 1] = '\0';
+    
+    sesion_actual.inicio_sesion = time(NULL);
+    sesion_actual.fin_sesion = 0;
+    sesion_actual.duracion_minutos = 0;
+    
+    sesion_activa = 1;
+}
+
+void finalizar_registro_sesion(void) {
+    if (sesion_activa) {
+        sesion_actual.fin_sesion = time(NULL);
+        sesion_actual.duracion_minutos = 
+            (int)difftime(sesion_actual.fin_sesion, sesion_actual.inicio_sesion) / 60;
+        
+        if (total_sesiones < MAX_SESIONES) {
+            sesiones[total_sesiones++] = sesion_actual;
+        }
+        sesion_activa = 0;
+    }
+}
+
+void mostrar_estadisticas_sesiones(void) {
+    limpiar_pantalla();
+    printf("===== ESTADISTICAS DE SESIONES =====\n");
+    
+    if (total_sesiones == 0) {
+        printf("No hay sesiones registradas.\n");
+        pausar();
+        return;
+    }
+    
+    printf("+------+---------------------+---------------------+----------+------------+\n");
+    printf("|  ID  |    Inicio Sesion    |     Fin Sesion      | Duracion |   Usuario  |\n");
+    printf("+------+---------------------+---------------------+----------+------------+\n");
+    
+    for (int i = 0; i < total_sesiones; i++) {
+        char inicio_str[20], fin_str[20];
+        strftime(inicio_str, sizeof(inicio_str), "%Y-%m-%d %H:%M", 
+                localtime(&sesiones[i].inicio_sesion));
+        
+        if (sesiones[i].fin_sesion > 0) {
+            strftime(fin_str, sizeof(fin_str), "%Y-%m-%d %H:%M", 
+                    localtime(&sesiones[i].fin_sesion));
+        } else {
+            strcpy(fin_str, "En curso");
+        }
+        
+        printf("| %4d | %s | %s | %5d min | %-10s |\n",
+               sesiones[i].id,
+               inicio_str,
+               fin_str,
+               sesiones[i].duracion_minutos,
+               sesiones[i].usuario);
+    }
+    printf("+------+---------------------+---------------------+----------+------------+\n");
+    
+    pausar();
+}
+
+// ================================
+// FUNCIONES DE COPIA DE SEGURIDAD
+// ================================
+
+void realizar_copia_seguridad(void) {
+    limpiar_pantalla();
+    printf("===== COPIA DE SEGURIDAD =====\n");
+    
+    time_t ahora = time(NULL);
+    char nombre_backup[100];
+    strftime(nombre_backup, sizeof(nombre_backup), "backup_%Y%m%d_%H%M%S.dat", 
+             localtime(&ahora));
+    
+    MKDIR("backups");
+    
+    char ruta_backup[150];
+    sprintf(ruta_backup, "backups/%s", nombre_backup);
+    
+    FILE *archivo_backup = fopen(ruta_backup, "wb");
+    if (archivo_backup == NULL) {
+        printf("Error: No se pudo crear el archivo de backup.\n");
+        registrar_error("BACKUP", "Error al crear archivo de backup", 3);
+        pausar();
+        return;
+    }
+    
+    int version = 1;
+    fwrite(&version, sizeof(int), 1, archivo_backup);
+    
+    fwrite(&total_productos, sizeof(int), 1, archivo_backup);
+    fwrite(productos, sizeof(Producto), total_productos, archivo_backup);
+    
+    fwrite(&total_clientes, sizeof(int), 1, archivo_backup);
+    fwrite(clientes, sizeof(Cliente), total_clientes, archivo_backup);
+    
+    fwrite(&total_proveedores, sizeof(int), 1, archivo_backup);
+    fwrite(proveedores, sizeof(Proveedor), total_proveedores, archivo_backup);
+    
+    fwrite(&total_ventas, sizeof(int), 1, archivo_backup);
+    fwrite(ventas, sizeof(Venta), total_ventas, archivo_backup);
+    
+    fwrite(&total_devoluciones, sizeof(int), 1, archivo_backup);
+    fwrite(devoluciones, sizeof(Devolucion), total_devoluciones, archivo_backup);
+    
+    fwrite(&config_horario, sizeof(ConfiguracionHorario), 1, archivo_backup);
+    
+    fclose(archivo_backup);
+    
+    printf("Copia de seguridad creada: %s\n", ruta_backup);
+    
+    registrar_error("BACKUP", "Copia de seguridad completada", 1);
+    pausar();
+}
+
+void restaurar_copia_seguridad(void) {
+    limpiar_pantalla();
+    printf("===== RESTAURAR COPIA DE SEGURIDAD =====\n");
+    
+    printf("Backups disponibles:\n");
+#ifdef _WIN32
+    system("dir backups\\backup_*.dat 2>nul");
+#else
+    system("ls backups/backup_*.dat 2>/dev/null");
+#endif
+    
+    char nombre_backup[100];
+    printf("\nNombre del archivo de backup: ");
+    leer_cadena(nombre_backup, sizeof(nombre_backup));
+    
+    char ruta_backup[150];
+    sprintf(ruta_backup, "backups/%s", nombre_backup);
+    
+    FILE *archivo_backup = fopen(ruta_backup, "rb");
+    if (archivo_backup == NULL) {
+        printf("Error: No se pudo abrir el archivo de backup.\n");
+        registrar_error("BACKUP", "Error al abrir archivo de backup", 3);
+        pausar();
+        return;
+    }
+    
+    time_t inicio = time(NULL);
+    
+    int version;
+    fread(&version, sizeof(int), 1, archivo_backup);
+    
+    fread(&total_productos, sizeof(int), 1, archivo_backup);
+    fread(productos, sizeof(Producto), total_productos, archivo_backup);
+    
+    fread(&total_clientes, sizeof(int), 1, archivo_backup);
+    fread(clientes, sizeof(Cliente), total_clientes, archivo_backup);
+    
+    fread(&total_proveedores, sizeof(int), 1, archivo_backup);
+    fread(proveedores, sizeof(Proveedor), total_proveedores, archivo_backup);
+    
+    fread(&total_ventas, sizeof(int), 1, archivo_backup);
+    fread(ventas, sizeof(Venta), total_ventas, archivo_backup);
+    
+    fread(&total_devoluciones, sizeof(int), 1, archivo_backup);
+    fread(devoluciones, sizeof(Devolucion), total_devoluciones, archivo_backup);
+    
+    fread(&config_horario, sizeof(ConfiguracionHorario), 1, archivo_backup);
+    
+    fclose(archivo_backup);
+    
+    time_t fin = time(NULL);
+    int tiempo_restauracion = (int)difftime(fin, inicio);
+    
+    printf("Copia de seguridad restaurada exitosamente.\n");
+    printf("Tiempo de restauracion: %d segundos\n", tiempo_restauracion);
+    
+    registrar_error("BACKUP", "Copia de seguridad restaurada", 1);
+    pausar();
+}
+
+// ================================
+// FUNCIONES DE RED
+// ================================
+
+int conectar_red_local(void) {
+    printf("Conectando a red local...\n");
+    printf("(Simulacion: En un sistema real se configuraria la conexion de red)\n");
+    
+#ifdef _WIN32
+    int resultado = system("ping -n 1 127.0.0.1 > nul");
+#else
+    int resultado = system("ping -c 1 127.0.0.1 > /dev/null 2>&1");
+#endif
+    
+    if (resultado == 0) {
+        printf("Conexion a red local establecida.\n");
+        registrar_error("RED", "Conexion a red local establecida", 1);
+        return 1;
+    } else {
+        printf("Error al conectar a red local.\n");
+        registrar_error("RED", "Error en conexion a red local", 2);
+        return 0;
+    }
+}
+
+void compartir_datos_red(void) {
+    printf("Compartiendo datos por red local...\n");
+    printf("(Simulacion: En un sistema real se enviarian los datos)\n");
+    
+    printf("Datos compartidos exitosamente.\n");
+    registrar_error("RED", "Datos compartidos por red", 1);
+    pausar();
+}
+
+int verificar_disponibilidad_sistema(void) {
+    time_t ahora = time(NULL);
+    struct tm *tiempo_actual = localtime(&ahora);
+    
+    int hora = tiempo_actual->tm_hour;
+    int dia_semana = tiempo_actual->tm_wday;
+    
+    int en_horario_laboral = (dia_semana >= 1 && dia_semana <= 5) && 
+                            (hora >= 8 && hora < 18);
+    
+    if (en_horario_laboral) {
+        printf("Sistema operativo al 99%% de disponibilidad\n");
+        return 1;
+    } else {
+        printf("Sistema en horario no laboral\n");
+        return 1;
+    }
+}
+
+// ================================
+// MENÚ DE CONFIGURACIÓN DEL SISTEMA
+// ================================
+
+void configuracion_sistema_menu(void) {
+    int opcion;
+    
+    do {
+        limpiar_pantalla();
+        printf("\n========== CONFIGURACION DEL SISTEMA ==========\n");
+        printf("1. Configurar Horario de Apertura\n");
+        printf("2. Realizar Copia de Seguridad\n");
+        printf("3. Restaurar Copia de Seguridad\n");
+        printf("4. Conectar a Red Local\n");
+        printf("5. Compartir Datos por Red\n");
+        printf("6. Verificar Disponibilidad del Sistema\n");
+        printf("7. Ver Historial de Errores\n");
+        printf("8. Limpiar Historial de Errores\n");
+        printf("9. Ver Estadisticas de Sesiones\n");
+        printf("0. Volver al Menu Principal\n");
+        printf("------------------------------------------------\n");
+        printf("Seleccione una opcion: ");
+        
+        if (scanf("%d", &opcion) != 1) {
+            limpiar_buffer();
+            printf("Opcion invalida.\n");
+            pausar();
+            continue;
+        }
+        limpiar_buffer();
+        
+        switch (opcion) {
+            case 1:
+                configurar_horario_apertura();
+                break;
+            case 2:
+                realizar_copia_seguridad();
+                break;
+            case 3:
+                restaurar_copia_seguridad();
+                break;
+            case 4:
+                conectar_red_local();
+                pausar();
+                break;
+            case 5:
+                compartir_datos_red();
+                break;
+            case 6:
+                verificar_disponibilidad_sistema();
+                pausar();
+                break;
+            case 7:
+                mostrar_historial_errores();
+                break;
+            case 8:
+                limpiar_historial_errores();
+                break;
+            case 9:
+                mostrar_estadisticas_sesiones();
+                break;
+            case 0:
+                break;
+            default:
+                printf("Opcion no valida.\n");
+                pausar();
+        }
+    } while (opcion != 0);
+}
+
+// ================================
+// FUNCIONES ORIGINALES COMPLETAS
+// ================================
+
+void inicializar_sistema(void) {
+    memset(productos, 0, sizeof(productos));
+    memset(clientes, 0, sizeof(clientes));
+    memset(proveedores, 0, sizeof(proveedores));
+    memset(ventas, 0, sizeof(ventas));
+    memset(devoluciones, 0, sizeof(devoluciones));
+    memset(usuarios, 0, sizeof(usuarios));
+    memset(errores, 0, sizeof(errores));
+    memset(sesiones, 0, sizeof(sesiones));
+    memset(&config_horario, 0, sizeof(config_horario));
+    
+    strcpy(usuarios[0].usuario, "admin");
+    strcpy(usuarios[0].contrasena, "admin123");
+    strcpy(usuarios[0].email, "admin@alexia.com");
+    strcpy(usuarios[0].pregunta_seguridad, "Nombre de tu primera mascota");
+    strcpy(usuarios[0].respuesta_seguridad, "max");
+    usuarios[0].activo = 1;
+    total_usuarios = 1;
+    
+    config_horario.hora_apertura = 8;
+    config_horario.minuto_apertura = 0;
+    config_horario.hora_cierre = 18;
+    config_horario.minuto_cierre = 0;
+    
+    int dias_default[] = {0, 1, 1, 1, 1, 1, 0};
+    memcpy(config_horario.dias_trabajo, dias_default, sizeof(dias_default));
+    
+    registrar_error("SISTEMA", "Sistema inicializado", 1);
+}
+
+// ================================
+// FUNCIONES DE CARGA Y GUARDADO DE DATOS
+// ================================
+
+void cargar_datos(void) {
+    FILE *archivo;
+
+    archivo = fopen("productos.dat", "rb");
+    if (archivo != NULL) {
+        total_productos = fread(productos, sizeof(Producto), MAX_PRODUCTOS, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("clientes.dat", "rb");
+    if (archivo != NULL) {
+        total_clientes = fread(clientes, sizeof(Cliente), MAX_CLIENTES, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("proveedores.dat", "rb");
+    if (archivo != NULL) {
+        total_proveedores = fread(proveedores, sizeof(Proveedor), MAX_PROVEEDORES, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("ventas.dat", "rb");
+    if (archivo != NULL) {
+        total_ventas = fread(ventas, sizeof(Venta), MAX_VENTAS, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("usuarios.dat", "rb");
+    if (archivo != NULL) {
+        total_usuarios = fread(usuarios, sizeof(Usuario), MAX_USUARIOS, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("devoluciones.dat", "rb");
+    if (archivo != NULL) {
+        total_devoluciones = fread(devoluciones, sizeof(Devolucion), MAX_DEVOLUCIONES, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("config.dat", "rb");
+    if (archivo != NULL) {
+        fread(&config_horario, sizeof(ConfiguracionHorario), 1, archivo);
+        fclose(archivo);
+    }
+
+    actualizar_ultimo_id();
+}
+
+void guardar_datos(void) {
+    FILE *archivo;
+    size_t elementos_escritos;
+
+    archivo = fopen("productos.dat", "wb");
+    if (archivo != NULL) {
+        elementos_escritos = fwrite(productos, sizeof(Producto), total_productos, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("clientes.dat", "wb");
+    if (archivo != NULL) {
+        elementos_escritos = fwrite(clientes, sizeof(Cliente), total_clientes, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("proveedores.dat", "wb");
+    if (archivo != NULL) {
+        elementos_escritos = fwrite(proveedores, sizeof(Proveedor), total_proveedores, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("ventas.dat", "wb");
+    if (archivo != NULL) {
+        elementos_escritos = fwrite(ventas, sizeof(Venta), total_ventas, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("usuarios.dat", "wb");
+    if (archivo != NULL) {
+        elementos_escritos = fwrite(usuarios, sizeof(Usuario), total_usuarios, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("devoluciones.dat", "wb");
+    if (archivo != NULL) {
+        elementos_escritos = fwrite(devoluciones, sizeof(Devolucion), total_devoluciones, archivo);
+        fclose(archivo);
+    }
+
+    archivo = fopen("config.dat", "wb");
+    if (archivo != NULL) {
+        fwrite(&config_horario, sizeof(ConfiguracionHorario), 1, archivo);
+        fclose(archivo);
+    }
+}
+
+// ================================
+// FUNCIONES DE AUTENTICACIÓN
+// ================================
+
+int autenticar_usuario(void) {
+    char usuario[20];
+    char contrasena[20];
+    int intentos = 0;
+    const int max_intentos = 3;
+
+    while (intentos < max_intentos) {
+        limpiar_pantalla();
+        printf("\n\n");
+        printf("                +--------------------------------------+\n");
+        printf("                |           INICIO DE SESION          |\n");
+        printf("                +--------------------------------------+\n");
+        printf("                |                                      |\n");
+        printf("                |    Usuario: ");
+        fflush(stdout);
+        leer_cadena(usuario, sizeof(usuario));
+        printf("                |                                      |\n");
+        printf("                |    Contrasena: ");
+        fflush(stdout);
+        leer_contrasena(contrasena, sizeof(contrasena));
+        printf("                |                                      |\n");
+        printf("                +--------------------------------------+\n");
+
+        int credenciales_correctas = 0;
+        for (int i = 0; i < total_usuarios; i++) {
+            if (usuarios[i].activo &&
+                strcmp(usuarios[i].usuario, usuario) == 0 &&
+                strcmp(usuarios[i].contrasena, contrasena) == 0) {
+                usuario_actual = usuarios[i];
+                credenciales_correctas = 1;
+                break;
+            }
+        }
+
+        if (credenciales_correctas) {
+            iniciar_registro_sesion();
+            limpiar_pantalla();
+            printf("\n\n");
+            printf("                BIENVENIDO/A\n");
+            printf("\n");
+            printf("                Usuario: %s\n", usuario);
+            printf("                ==================================\n");
+            pausar();
+            return 1;
+        } else {
+            intentos++;
+            limpiar_pantalla();
+            printf("\n\n");
+            printf("                CREDENCIALES INCORRECTAS\n");
+            printf("\n");
+            printf("                Intentos restantes: %d\n", max_intentos - intentos);
+            printf("                ----------------------------------\n");
+            pausar();
+        }
+    }
+
+    limpiar_pantalla();
+    printf("\n\n");
+    printf("                DEMASIADOS INTENTOS FALLIDOS\n");
+    printf("\n");
+    printf("                Saliendo del sistema...\n");
+    printf("                ==================================\n");
+    pausar();
+    return 0;
+}
+
+// ================================
+// GESTIÓN DE PRODUCTOS - MEJORADA
+// ================================
+
+void productos_menu(void) {
+    int opcion;
+
+    do {
+        limpiar_pantalla();
+        printf("\n");
+        printf("========================================\n");
+        printf("           GESTION DE PRODUCTOS        \n");
+        printf("========================================\n");
+        printf("1. Registrar Producto\n");
+        printf("2. Listar Productos\n");
+        printf("3. Actualizar Producto\n");
+        printf("4. Eliminar Producto\n");
+        printf("0. Volver al Menu Principal\n");
+        printf("----------------------------------------\n");
+        printf("Seleccione una opcion: ");
+
+        if (scanf("%d", &opcion) != 1) {
+            printf("Error: Opcion no valida.\n");
+            limpiar_buffer();
+            pausar();
+            continue;
+        }
+        limpiar_buffer();
+
+        switch (opcion) {
+            case 1:
+                productos_registrar();
+                break;
+            case 2:
+                productos_listar();
+                break;
+            case 3:
+                productos_actualizar();
+                break;
+            case 4:
+                productos_eliminar();
+                break;
+            case 0:
+                break;
+            default:
+                printf("Opcion no valida.\n");
+                pausar();
+        }
+    } while (opcion != 0);
+}
+
+void productos_registrar(void) {
+    limpiar_pantalla();
+    printf("===== REGISTRAR PRODUCTO =====\n");
+
+    if (total_productos >= MAX_PRODUCTOS) {
+        printf("Error: No se pueden agregar mas productos.\n");
+        pausar();
+        return;
+    }
+
+    Producto nuevo_producto;
+    nuevo_producto.id = generar_id_unico();
+    nuevo_producto.activo = 1;
+
+    printf("Nombre del producto: ");
+    leer_cadena(nuevo_producto.nombre, MAX_NOMBRE);
+
+    nuevo_producto.precio = leer_decimal_positivo("Precio: ");
+    nuevo_producto.cantidad = leer_entero_positivo("Cantidad en inventario: ");
+
+    productos[total_productos++] = nuevo_producto;
+    printf("\nProducto registrado exitosamente (ID: %d).\n", nuevo_producto.id);
+    pausar();
+}
+
+void productos_listar(void) {
+    limpiar_pantalla();
+    printf("\nLISTA DE PRODUCTOS:\n");
+    
+    if (total_productos == 0) {
+        printf("No hay productos registrados.\n");
+    } else {
+        printf("+------+--------------------------+----------+----------+\n");
+        printf("|  ID  |         NOMBRE           |  PRECIO  | CANTIDAD |\n");
+        printf("+------+--------------------------+----------+----------+\n");
+        
+        for (int i = 0; i < total_productos; i++) {
+            if (productos[i].activo) {
+                printf("| %4d | %-24s | $%7.2f | %8d |\n",
+                       productos[i].id, 
+                       productos[i].nombre,
+                       productos[i].precio, 
+                       productos[i].cantidad);
+            }
+        }
+        printf("+------+--------------------------+----------+----------+\n");
+    }
+    pausar();
+}
+
+void productos_actualizar(void) {
+    limpiar_pantalla();
+    printf("===== ACTUALIZAR PRODUCTO =====\n");
+    
+    int id_buscar = leer_entero_positivo("ID del producto a actualizar: ");
+
+    int producto_encontrado = 0;
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].id == id_buscar && productos[i].activo) {
+            printf("Nuevo nombre (actual: %s): ", productos[i].nombre);
+            leer_cadena(productos[i].nombre, MAX_NOMBRE);
+
+            printf("Nuevo precio (actual: $%.2f): ", productos[i].precio);
+            productos[i].precio = leer_decimal_positivo("");
+
+            printf("Nueva cantidad (actual: %d): ", productos[i].cantidad);
+            productos[i].cantidad = leer_entero_positivo("");
+
+            printf("\nProducto actualizado exitosamente.\n");
+            producto_encontrado = 1;
+            break;
+        }
+    }
+
+    if (!producto_encontrado) {
+        printf("\nError: Producto no encontrado.\n");
+    }
+    pausar();
+}
+
+void productos_eliminar(void) {
+    limpiar_pantalla();
+    printf("===== ELIMINAR PRODUCTO =====\n");
+    
+    int id_buscar = leer_entero_positivo("ID del producto a eliminar: ");
+
+    int producto_encontrado = 0;
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].id == id_buscar && productos[i].activo) {
+            productos[i].activo = 0;
+            printf("\nProducto eliminado exitosamente.\n");
+            producto_encontrado = 1;
+            break;
+        }
+    }
+
+    if (!producto_encontrado) {
+        printf("\nError: Producto no encontrado.\n");
+    }
+    pausar();
+}
+
+// ================================
+// GESTIÓN DE CLIENTES - MEJORADA
+// ================================
+
+void clientes_menu(void) {
+    int opcion;
+
+    do {
+        limpiar_pantalla();
+        printf("\n============= GESTION DE CLIENTES =============\n");
+        printf("1. Registrar Cliente\n");
+        printf("2. Listar Clientes\n");
+        printf("3. Actualizar Cliente\n");
+        printf("4. Eliminar Cliente\n");
+        printf("0. Volver\n");
+        printf("----------------------------------------------\n");
+        printf("Seleccione una opcion: ");
+
+        if (scanf("%d", &opcion) != 1) {
+            limpiar_buffer();
+            printf("Opcion invalida.\n");
+            pausar();
+            continue;
+        }
+        limpiar_buffer();
+
+        switch (opcion) {
+            case 1:
+                clientes_registrar();
+                break;
+            case 2:
+                clientes_listar();
+                break;
+            case 3:
+                clientes_actualizar();
+                break;
+            case 4:
+                clientes_eliminar();
+                break;
+            case 0:
+                break;
+            default:
+                printf("Opcion incorrecta.\n");
+                pausar();
+        }
+
+    } while (opcion != 0);
+}
+
+void clientes_registrar(void) {
+    limpiar_pantalla();
+    printf("===== REGISTRAR CLIENTE =====\n");
+
+    if (total_clientes >= MAX_CLIENTES) {
+        printf("Error: No se pueden registrar mas clientes.\n");
+        pausar();
+        return;
+    }
+
+    Cliente nuevo_cliente;
+    nuevo_cliente.id = generar_id_unico();
+    nuevo_cliente.activo = 1;
+
+    printf("Nombre del cliente: ");
+    leer_cadena(nuevo_cliente.nombre, MAX_NOMBRE);
+
+    int telefono_valido = 0;
+    do {
+        printf("Telefono: ");
+        leer_cadena(nuevo_cliente.telefono, MAX_LONGITUD_TELEFONO);
+        
+        if (es_telefono_valido(nuevo_cliente.telefono)) {
+            telefono_valido = 1;
+        } else {
+            printf("Error: El telefono solo puede contener numeros, guiones, espacios y '+'.\n");
+        }
+    } while (!telefono_valido);
+
+    printf("Email: ");
+    leer_cadena(nuevo_cliente.email, sizeof(nuevo_cliente.email));
+
+    clientes[total_clientes++] = nuevo_cliente;
+    printf("\nCliente registrado exitosamente. ID: %d\n", nuevo_cliente.id);
+    pausar();
+}
+
+void clientes_listar(void) {
+    limpiar_pantalla();
+    printf("\nLISTA DE CLIENTES:\n");
+    
+    if (total_clientes == 0) {
+        printf("No hay clientes registrados.\n");
+    } else {
+        printf("+------+--------------------------+-----------------+-------------------+\n");
+        printf("|  ID  |          NOMBRE          |    TELEFONO     |       EMAIL       |\n");
+        printf("+------+--------------------------+-----------------+-------------------+\n");
+        
+        for (int i = 0; i < total_clientes; i++) {
+            if (clientes[i].activo) {
+                printf("| %4d | %-24s | %-15s | %-17s |\n", 
+                       clientes[i].id, 
+                       clientes[i].nombre, 
+                       clientes[i].telefono, 
+                       clientes[i].email);
+            }
+        }
+        printf("+------+--------------------------+-----------------+-------------------+\n");
+    }
+    pausar();
+}
+
+void clientes_actualizar(void) {
+    limpiar_pantalla();
+    printf("===== ACTUALIZAR CLIENTE =====\n");
+    
+    int id_buscar = leer_entero_positivo("ID del cliente a actualizar: ");
+
+    int cliente_encontrado = 0;
+    for (int i = 0; i < total_clientes; i++) {
+        if (clientes[i].id == id_buscar && clientes[i].activo) {
+            printf("Nuevo nombre (actual: %s): ", clientes[i].nombre);
+            leer_cadena(clientes[i].nombre, MAX_NOMBRE);
+            
+            int telefono_valido = 0;
+            do {
+                printf("Nuevo telefono (actual: %s): ", clientes[i].telefono);
+                leer_cadena(clientes[i].telefono, MAX_LONGITUD_TELEFONO);
+                
+                if (es_telefono_valido(clientes[i].telefono)) {
+                    telefono_valido = 1;
+                } else {
+                    printf("Error: El telefono solo puede contener numeros, guiones, espacios y '+'.\n");
+                }
+            } while (!telefono_valido);
+            
+            printf("Nuevo email (actual: %s): ", clientes[i].email);
+            leer_cadena(clientes[i].email, sizeof(clientes[i].email));
+            
+            printf("\nCliente actualizado exitosamente.\n");
+            cliente_encontrado = 1;
+            break;
+        }
+    }
+    
+    if (!cliente_encontrado) {
+        printf("\nError: Cliente no encontrado.\n");
+    }
+    pausar();
+}
+
+void clientes_eliminar(void) {
+    limpiar_pantalla();
+    printf("===== ELIMINAR CLIENTE =====\n");
+    
+    int id_buscar = leer_entero_positivo("ID del cliente a eliminar: ");
+
+    int cliente_encontrado = 0;
+    for (int i = 0; i < total_clientes; i++) {
+        if (clientes[i].id == id_buscar && clientes[i].activo) {
+            clientes[i].activo = 0;
+            printf("\nCliente eliminado exitosamente.\n");
+            cliente_encontrado = 1;
+            break;
+        }
+    }
+    
+    if (!cliente_encontrado) {
+        printf("\nError: Cliente no encontrado.\n");
+    }
+    pausar();
+}
+
+// ================================
+// GESTIÓN DE PROVEEDORES - MEJORADA
+// ================================
+
+void proveedores_menu(void) {
+    int opcion;
+
+    do {
+        limpiar_pantalla();
+        printf("\n============= GESTION DE PROVEEDORES =============\n");
+        printf("1. Registrar Proveedor\n");
+        printf("2. Listar Proveedores\n");
+        printf("3. Actualizar Proveedor\n");
+        printf("4. Eliminar Proveedor\n");
+        printf("0. Volver\n");
+        printf("----------------------------------------------\n");
+        printf("Seleccione una opcion: ");
+
+        if (scanf("%d", &opcion) != 1) {
+            limpiar_buffer();
+            printf("Opcion invalida.\n");
+            pausar();
+            continue;
+        }
+        limpiar_buffer();
+
+        switch (opcion) {
+            case 1:
+                proveedores_registrar();
+                break;
+            case 2:
+                proveedores_listar();
+                break;
+            case 3:
+                proveedores_actualizar();
+                break;
+            case 4:
+                proveedores_eliminar();
+                break;
+            case 0:
+                break;
+            default:
+                printf("Opcion incorrecta.\n");
+                pausar();
+        }
+
+    } while (opcion != 0);
+}
+
+void proveedores_registrar(void) {
+    limpiar_pantalla();
+    printf("===== REGISTRAR PROVEEDOR =====\n");
+
+    if (total_proveedores >= MAX_PROVEEDORES) {
+        printf("Error: No se pueden registrar mas proveedores.\n");
+        pausar();
+        return;
+    }
+
+    Proveedor nuevo_proveedor;
+    nuevo_proveedor.id = generar_id_unico();
+    nuevo_proveedor.activo = 1;
+
+    printf("Nombre del proveedor: ");
+    leer_cadena(nuevo_proveedor.nombre, MAX_NOMBRE);
+
+    int telefono_valido = 0;
+    do {
+        printf("Telefono: ");
+        leer_cadena(nuevo_proveedor.telefono, MAX_LONGITUD_TELEFONO);
+        
+        if (es_telefono_valido(nuevo_proveedor.telefono)) {
+            telefono_valido = 1;
+        } else {
+            printf("Error: El telefono solo puede contener numeros, guiones, espacios y '+'.\n");
+        }
+    } while (!telefono_valido);
+
+    proveedores[total_proveedores++] = nuevo_proveedor;
+    printf("\nProveedor registrado exitosamente. ID: %d\n", nuevo_proveedor.id);
+    pausar();
+}
+
+void proveedores_listar(void) {
+    limpiar_pantalla();
+    printf("\nLISTA DE PROVEEDORES:\n");
+    
+    if (total_proveedores == 0) {
+        printf("No hay proveedores registrados.\n");
+    } else {
+        printf("+------+--------------------------+-----------------+\n");
+        printf("|  ID  |          NOMBRE          |    TELEFONO     |\n");
+        printf("+------+--------------------------+-----------------+\n");
+        
+        for (int i = 0; i < total_proveedores; i++) {
+            if (proveedores[i].activo) {
+                printf("| %4d | %-24s | %-15s |\n", 
+                       proveedores[i].id, 
+                       proveedores[i].nombre, 
+                       proveedores[i].telefono);
+            }
+        }
+        printf("+------+--------------------------+-----------------+\n");
+    }
+    pausar();
+}
+
+void proveedores_actualizar(void) {
+    limpiar_pantalla();
+    printf("===== ACTUALIZAR PROVEEDOR =====\n");
+    
+    int id_buscar = leer_entero_positivo("ID del proveedor a actualizar: ");
+
+    int proveedor_encontrado = 0;
+    for (int i = 0; i < total_proveedores; i++) {
+        if (proveedores[i].id == id_buscar && proveedores[i].activo) {
+            printf("Nuevo nombre (actual: %s): ", proveedores[i].nombre);
+            leer_cadena(proveedores[i].nombre, MAX_NOMBRE);
+            
+            int telefono_valido = 0;
+            do {
+                printf("Nuevo telefono (actual: %s): ", proveedores[i].telefono);
+                leer_cadena(proveedores[i].telefono, MAX_LONGITUD_TELEFONO);
+                
+                if (es_telefono_valido(proveedores[i].telefono)) {
+                    telefono_valido = 1;
+                } else {
+                    printf("Error: El telefono solo puede contener numeros, guiones, espacios y '+'.\n");
+                }
+            } while (!telefono_valido);
+            
+            printf("\nProveedor actualizado exitosamente.\n");
+            proveedor_encontrado = 1;
+            break;
+        }
+    }
+    
+    if (!proveedor_encontrado) {
+        printf("\nError: Proveedor no encontrado.\n");
+    }
+    pausar();
+}
+
+void proveedores_eliminar(void) {
+    limpiar_pantalla();
+    printf("===== ELIMINAR PROVEEDOR =====\n");
+    
+    int id_buscar = leer_entero_positivo("ID del proveedor a eliminar: ");
+
+    int proveedor_encontrado = 0;
+    for (int i = 0; i < total_proveedores; i++) {
+        if (proveedores[i].id == id_buscar && proveedores[i].activo) {
+            proveedores[i].activo = 0;
+            printf("\nProveedor eliminado exitosamente.\n");
+            proveedor_encontrado = 1;
+            break;
+        }
+    }
+    
+    if (!proveedor_encontrado) {
+        printf("\nError: Proveedor no encontrado.\n");
+    }
+    pausar();
+}
+
+// ================================
+// BÚSQUEDA E INVENTARIO - MEJORADA
+// ================================
+
+void buscar_producto_por_nombre(void) {
+    limpiar_pantalla();
+    char nombre_buscar[50];
+    
+    printf("===== BUSCAR PRODUCTO =====\n");
+    printf("Nombre del producto a buscar: ");
+    leer_cadena(nombre_buscar, 50);
+
+    limpiar_pantalla();
+    printf("\nRESULTADOS DE BUSQUEDA:\n");
+
+    int producto_encontrado = 0;
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].activo &&
+            strstr(productos[i].nombre, nombre_buscar) != NULL) {
+
+            printf("ID: %d | Nombre: %s | Precio: %.2f | Cantidad: %d\n",
+                   productos[i].id,
+                   productos[i].nombre,
+                   productos[i].precio,
+                   productos[i].cantidad);
+
+            producto_encontrado = 1;
+        }
+    }
+
+    if (!producto_encontrado) {
+        printf("No se encontraron coincidencias.\n");
+    }
+    pausar();
+}
+
+void verificar_inventario_bajo(void) {
+    limpiar_pantalla();
+    printf("\n=========== INVENTARIO BAJO (menos de %d) ===========\n\n", INVENTARIO_BAJO);
+
+    int producto_encontrado = 0;
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].activo && productos[i].cantidad < INVENTARIO_BAJO) {
+            printf("ID: %d | %s | Cantidad: %d\n",
+                   productos[i].id,
+                   productos[i].nombre,
+                   productos[i].cantidad);
+            producto_encontrado = 1;
+        }
+    }
+
+    if (!producto_encontrado) {
+        printf("Todo el inventario esta en niveles adecuados.\n");
+    }
+
+    pausar();
+}
+
+// ================================
+// VENTAS - MEJORADA
+// ================================
+
+void realizar_venta(void) {
+    int opcion;
+    
+    do {
+        limpiar_pantalla();
+        printf("\n===== VENTAS =====\n");
+        printf("1. Realizar venta\n");
+        printf("0. Volver\n");
+        printf("------------------\n");
+        printf("Seleccione una opcion: ");
+
+        if (scanf("%d", &opcion) != 1) {
+            limpiar_buffer();
+            printf("Opcion invalida.\n");
+            pausar();
+            continue;
+        }
+        limpiar_buffer();
+
+        switch (opcion) {
+            case 1:
+                realizar_venta_form();
+                break;
+            case 0:
+                break;
+            default:
+                printf("Opcion no valida.\n");
+                pausar();
+        }
+    } while (opcion != 0);
+}
+
+void realizar_venta_form(void) {
+    limpiar_pantalla();
+    
+    if (total_productos == 0) {
+        printf("No hay productos para vender.\n");
+        pausar();
+        return;
+    }
+
+    int id_producto, cantidad_vender, id_cliente;
+    Venta nueva_venta;
+
+    printf("===== REALIZAR VENTA =====\n");
+    
+    printf("\nPRODUCTOS DISPONIBLES:\n");
+    printf("+------+--------------------------+----------+----------+\n");
+    printf("|  ID  |         NOMBRE           |  PRECIO  | CANTIDAD |\n");
+    printf("+------+--------------------------+----------+----------+\n");
+    
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].activo && productos[i].cantidad > 0) {
+            printf("| %4d | %-24s | $%7.2f | %8d |\n",
+                   productos[i].id, 
+                   productos[i].nombre,
+                   productos[i].precio, 
+                   productos[i].cantidad);
+        }
+    }
+    printf("+------+--------------------------+----------+----------+\n\n");
+
+    id_producto = leer_entero_positivo("ID del producto a vender: ");
+
+    int indice_producto = -1;
+    for (int i = 0; i < total_productos; i++) {
+        if (productos[i].id == id_producto && productos[i].activo) {
+            indice_producto = i;
+            break;
+        }
+    }
+
+    if (indice_producto == -1) {
+        printf("Error: Producto no encontrado.\n");
+        pausar();
+        return;
+    }
+
+    if (productos[indice_producto].cantidad == 0) {
+        printf("Error: Producto agotado.\n");
+        pausar();
+        return;
+    }
+
+    cantidad_vender = leer_entero_positivo("Cantidad a vender: ");
+
+    if (productos[indice_producto].cantidad < cantidad_vender) {
+        printf("Error: Inventario insuficiente. Stock disponible: %d\n", 
+               productos[indice_producto].cantidad);
+        pausar();
+        return;
+    }
+
+    nueva_venta.id = generar_id_unico();
+    nueva_venta.id_producto = id_producto;
+    nueva_venta.cantidad = cantidad_vender;
+    nueva_venta.precio_unitario = productos[indice_producto].precio;
+    nueva_venta.total = productos[indice_producto].precio * cantidad_vender;
+    nueva_venta.fecha_hora = time(NULL);
+    nueva_venta.activo = 1;
+
+    int metodo_valido = 0;
+    do {
+        printf("Metodo de pago (efectivo/tarjeta/transferencia): ");
+        leer_cadena(nueva_venta.metodo_pago, MAX_LONGITUD_METODO);
+        
+        if (strcmp(nueva_venta.metodo_pago, "efectivo") == 0 ||
+            strcmp(nueva_venta.metodo_pago, "tarjeta") == 0 ||
+            strcmp(nueva_venta.metodo_pago, "transferencia") == 0) {
+            metodo_valido = 1;
+        } else {
+            printf("Error: Metodo no valido. Use: efectivo, tarjeta o transferencia.\n");
+        }
+    } while (!metodo_valido);
+
+    printf("ID del cliente (0 para ninguno): ");
+    if (scanf("%d", &id_cliente) == 1 && id_cliente > 0) {
+        int cliente_encontrado = 0;
+        for (int i = 0; i < total_clientes; i++) {
+            if (clientes[i].id == id_cliente && clientes[i].activo) {
+                cliente_encontrado = 1;
+                break;
+            }
+        }
+        if (cliente_encontrado) {
+            nueva_venta.id_cliente = id_cliente;
+        } else {
+            printf("Cliente no encontrado. Se registrara venta sin cliente.\n");
+            nueva_venta.id_cliente = 0;
+        }
+    } else {
+        nueva_venta.id_cliente = 0;
+    }
+    limpiar_buffer();
+
+    ventas[total_ventas++] = nueva_venta;
+    productos[indice_producto].cantidad -= cantidad_vender;
+
+    printf("\nVENTA REALIZADA CON EXITO!\n");
+    printf("Producto: %s\n", productos[indice_producto].nombre);
+    printf("Cantidad: %d\n", cantidad_vender);
+    printf("Total: $%.2f\n", nueva_venta.total);
+    printf("Metodo: %s\n", nueva_venta.metodo_pago);
+    printf("ID de Venta: %d\n", nueva_venta.id);
+    
+    pausar();
+}
+// ================================
+// REPORTES - MEJORADOS
+// ================================
+
+void reportes_menu(void) {
+    int opcion;
+    
+    do {
+        limpiar_pantalla();
+        printf("\n================= REPORTES =================\n\n");
+        printf("1. Reporte diario\n");
+        printf("2. Reporte mensual\n");
+        printf("3. Reporte anual\n");
+        printf("0. Volver\n");
+        printf("--------------------------------------------\n");
+        printf("Seleccione una opcion: ");
+
+        if (scanf("%d", &opcion) != 1) {
+            limpiar_buffer();
+            printf("Opcion invalida.\n");
+            pausar();
+            continue;
+        }
+        limpiar_buffer();
+
+        switch (opcion) {
+            case 1:
+                reporte_diario();
+                break;
+            case 2:
+                reporte_mensual();
+                break;
+            case 3:
+                reporte_anual();
+                break;
+            case 0:
+                break;
+            default:
+                printf("Opcion no valida.\n");
+                pausar();
+        }
+    } while (opcion != 0);
+}
+
+void reporte_diario(void) {
+    limpiar_pantalla();
+    printf("===== REPORTE DIARIO =====\n");
+
+    if (total_ventas == 0) {
+        printf("No hay ventas registradas.\n");
+        pausar();
+        return;
+    }
+
+    time_t tiempo_actual = time(NULL);
+    struct tm fecha_hoy = *localtime(&tiempo_actual);
+
+    double total_ingresos = 0;
+    int ventas_encontradas = 0;
+
+    printf("+------+------------+----------+----------+---------------------+\n");
+    printf("|  ID  | ProductoID | Cantidad |  Total   |      Fecha Hora     |\n");
+    printf("+------+------------+----------+----------+---------------------+\n");
+    
+    for (int i = 0; i < total_ventas; i++) {
+        if (!ventas[i].activo) continue;
+        
+        struct tm fecha_venta = *localtime(&ventas[i].fecha_hora);
+        if (fecha_venta.tm_year == fecha_hoy.tm_year && 
+            fecha_venta.tm_yday == fecha_hoy.tm_yday) {
+            
+            char fecha_formateada[20];
+            strftime(fecha_formateada, sizeof(fecha_formateada), "%Y-%m-%d %H:%M:%S", 
+                    localtime(&ventas[i].fecha_hora));
+            
+            printf("| %4d | %10d | %8d | $%7.2f | %s |\n",
+                   ventas[i].id,
+                   ventas[i].id_producto,
+                   ventas[i].cantidad,
+                   ventas[i].total,
+                   fecha_formateada);
+            
+            total_ingresos += ventas[i].total;
+            ventas_encontradas = 1;
+        }
+    }
+    printf("+------+------------+----------+----------+---------------------+\n");
+
+    if (!ventas_encontradas) {
+        printf("No hay ventas en el dia de hoy.\n");
+    } else {
+        printf("\nTotal generado por ventas hoy: $%.2f\n", total_ingresos);
+    }
+    pausar();
+}
+
+void reporte_mensual(void) {
+    limpiar_pantalla();
+    printf("===== REPORTE MENSUAL =====\n");
+
+    if (total_ventas == 0) {
+        printf("No hay ventas registradas.\n");
+        pausar();
+        return;
+    }
+
+    time_t tiempo_actual = time(NULL);
+    struct tm fecha_actual = *localtime(&tiempo_actual);
+
+    double total_ingresos = 0;
+    int ventas_encontradas = 0;
+
+    printf("+------+------------+----------+----------+---------------------+\n");
+    printf("|  ID  | ProductoID | Cantidad |  Total   |      Fecha Hora     |\n");
+    printf("+------+------------+----------+----------+---------------------+\n");
+    
+    for (int i = 0; i < total_ventas; i++) {
+        if (!ventas[i].activo) continue;
+        
+        struct tm fecha_venta = *localtime(&ventas[i].fecha_hora);
+        if (fecha_venta.tm_year == fecha_actual.tm_year && 
+            fecha_venta.tm_mon == fecha_actual.tm_mon) {
+            
+            char fecha_formateada[20];
+            strftime(fecha_formateada, sizeof(fecha_formateada), "%Y-%m-%d %H:%M:%S", 
+                    localtime(&ventas[i].fecha_hora));
+            
+            printf("| %4d | %10d | %8d | $%7.2f | %s |\n",
+                   ventas[i].id,
+                   ventas[i].id_producto,
+                   ventas[i].cantidad,
+                   ventas[i].total,
+                   fecha_formateada);
+            
+            total_ingresos += ventas[i].total;
+            ventas_encontradas = 1;
+        }
+    }
+    printf("+------+------------+----------+----------+---------------------+\n");
+
+    if (!ventas_encontradas) {
+        printf("No hay ventas en el mes actual.\n");
+    } else {
+        printf("\nTotal generado por ventas este mes: $%.2f\n", total_ingresos);
+    }
+    pausar();
+}
+
+void reporte_anual(void) {
+    limpiar_pantalla();
+    printf("===== REPORTE ANUAL =====\n");
+
+    if (total_ventas == 0) {
+        printf("No hay ventas registradas.\n");
+        pausar();
+        return;
+    }
+
+    time_t tiempo_actual = time(NULL);
+    struct tm fecha_actual = *localtime(&tiempo_actual);
+
+    double total_ingresos = 0;
+    int ventas_encontradas = 0;
+
+    printf("+------+------------+----------+----------+---------------------+\n");
+    printf("|  ID  | ProductoID | Cantidad |  Total   |      Fecha Hora     |\n");
+    printf("+------+------------+----------+----------+---------------------+\n");
+    
+    for (int i = 0; i < total_ventas; i++) {
+        if (!ventas[i].activo) continue;
+        
+        struct tm fecha_venta = *localtime(&ventas[i].fecha_hora);
+        if (fecha_venta.tm_year == fecha_actual.tm_year) {
+            
+            char fecha_formateada[20];
+            strftime(fecha_formateada, sizeof(fecha_formateada), "%Y-%m-%d %H:%M:%S", 
+                    localtime(&ventas[i].fecha_hora));
+            
+            printf("| %4d | %10d | %8d | $%7.2f | %s |\n",
+                   ventas[i].id,
+                   ventas[i].id_producto,
+                   ventas[i].cantidad,
+                   ventas[i].total,
+                   fecha_formateada);
+            
+            total_ingresos += ventas[i].total;
+            ventas_encontradas = 1;
+        }
+    }
+    printf("+------+------------+----------+----------+---------------------+\n");
+
+    if (!ventas_encontradas) {
+        printf("No hay ventas en el año actual.\n");
+    } else {
+        printf("\nTotal generado por ventas este año: $%.2f\n", total_ingresos);
+    }
+    pausar();
+}
+
+// ================================
+// MENÚ PRINCIPAL - MEJORADO
+// ================================
+
+void menu_principal(void) {
+    int opcion;
+
+    do {
+        limpiar_pantalla();
+        printf("\n");
+        printf("==================================================\n");
+        printf("              SISTEMA DE PAPELERIA ALEXIA        \n");
+        printf("==================================================\n");
+        printf("1. Gestionar Productos\n");
+        printf("2. Gestionar Clientes\n");
+        printf("3. Gestionar Proveedores\n");
+        printf("4. Realizar Venta\n");
+        printf("5. Buscar Producto por Nombre\n");
+        printf("6. Generar Reportes\n");
+        printf("7. Verificar Inventario Bajo\n");
+        printf("8. Gestionar Devoluciones\n");
+        printf("9. Generar Ticket de Venta\n");
+        printf("10. Recuperar Contrasena\n");
+        printf("11. Configuracion del Sistema\n");
+        printf("0. Salir\n");
+        printf("--------------------------------------------------\n");
+        
+        // Mostrar estado del horario si está configurado
+        if (config_horario.hora_apertura != 0) {
+            if (verificar_horario_activo()) {
+                printf("HORARIO ACTIVO\n");
+            } else {
+                printf("HORARIO INACTIVO\n");
+            }
+        }
+        
+        printf("Seleccione una opcion: ");
+
+        if (scanf("%d", &opcion) != 1) {
+            printf("Error: Opcion no valida.\n");
+            limpiar_buffer();
+            pausar();
+            continue;
+        }
+        limpiar_buffer();
+
+        switch (opcion) {
+            case 1:
+                productos_menu();
+                break;
+            case 2:
+                clientes_menu();
+                break;
+            case 3:
+                proveedores_menu();
+                break;
+            case 4:
+                realizar_venta();
+                break;
+            case 5:
+                buscar_producto_por_nombre();
+                break;
+            case 6:
+                reportes_menu();
+                break;
+            case 7:
+                verificar_inventario_bajo();
+                break;
+            case 8:
+                devoluciones_menu();
+                break;
+            case 9:
+                {
+                    int id_venta_ticket;
+                    printf("ID de la venta para generar ticket: ");
+                    if (scanf("%d", &id_venta_ticket) == 1) {
+                        generar_ticket_venta(id_venta_ticket);
+                    }
+                    limpiar_buffer();
+                }
+                break;
+            case 10:
+                recuperar_contrasena_menu();
+                break;
+            case 11:
+                configuracion_sistema_menu();
+                break;
+            case 0:
+                guardar_datos();
+                finalizar_registro_sesion();
+                limpiar_pantalla();
+                printf("\nSistema cerrado correctamente.\n");
+                pausar();
+                break;
+            default:
+                printf("Opcion no valida. Intente nuevamente.\n");
+                pausar();
+        }
+    } while (opcion != 0);
+}
+
+// ================================
+// FUNCIÓN MAIN - MEJORADA
+// ================================
+
+int main(void) {
+    // Configurar localización para caracteres especiales
+    setlocale(LC_ALL, "");
+
+#ifdef _WIN32
+    // Configurar consola para soportar UTF-8 en Windows
+    SetConsoleOutputCP(65001);
+    SetConsoleCP(65001);
+#endif
+
+    // Inicializar sistema y cargar datos existentes
+    inicializar_sistema();
+    cargar_datos();
+
+    // Autenticar usuario y mostrar menú principal si es exitoso
+    if (autenticar_usuario()) {
+        menu_principal();
+    }
+
+    // Guardar datos antes de salir
+    guardar_datos();
+    return 0;
+}
